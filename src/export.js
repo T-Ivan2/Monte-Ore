@@ -1,5 +1,5 @@
 import { saveFile } from './files.js';
-import { TARGET, DEFAULT_PROJECTS, ABSENCES, PLACES, isAbsence, parse } from './logic.js';
+import { TARGET, DEFAULT_PROJECTS, ABSENCES, DEFAULT_OFFICES, FIXED_PLACES, isAbsence, parse } from './logic.js';
 
 const DEFAULT_NAMES = Object.fromEntries([...DEFAULT_PROJECTS, ...ABSENCES].map(w => [w.id, w.name]));
 
@@ -11,8 +11,8 @@ const WEEKDAYS = ['Domenica', 'Lunedì', 'Martedì', 'Mercoledì', 'Giovedì', '
 // Prepara i fogli del file: dettaglio delle voci e riepilogo del mese.
 // dayLen sono le ore di una giornata, usate per convertire le ore in giornate. names associa ogni progetto o assenza al suo nome;
 // titles associa "progetto|codice" al titolo della task; places sono le sedi dei giorni del mese;
-// tasks porta funzionale, ore stimate e ore totali di ogni task.
-export function buildSheets(entries, target, dayLen = TARGET, names = DEFAULT_NAMES, titles = {}, places = [], tasks = []) {
+// tasks porta funzionale, ore stimate e ore totali di ogni task; placeDefs sono uffici dell'utente e sedi fisse, con il loro nome.
+export function buildSheets(entries, target, dayLen = TARGET, names = DEFAULT_NAMES, titles = {}, places = [], tasks = [], placeDefs = [...DEFAULT_OFFICES, ...FIXED_PLACES]) {
   const nameOf = id => names[id] ?? id;
   const taskInfo = (who, code) => tasks.find(t => t.who === who && t.code === code) || {};
   const titleOf = (who, code) => (code && titles[`${who}|${code}`]) || '';
@@ -72,14 +72,16 @@ export function buildSheets(entries, target, dayLen = TARGET, names = DEFAULT_NA
     ...sortedPlaces.map(p => [
       { value: excelDate(p.day), type: Date, format: 'dd/mm/yyyy' },
       { value: WEEKDAYS[parse(p.day).getDay()], type: String },
-      { value: PLACES.find(x => x.id === p.kind)?.name ?? p.kind, type: String },
+      { value: placeDefs.find(x => x.id === p.kind)?.name ?? p.kind, type: String },
       { value: p.place || '', type: String },
       { value: p.client || '', type: String },
       { value: hoursOn(p.day), type: Number, format: '0.0' }
     ]),
     [null, null, null, null, null, null],
     [head('Sede'), head('Giorni'), null, null, null, null],
-    ...PLACES.map(x => [{ value: x.name, type: String }, { value: sortedPlaces.filter(p => p.kind === x.id).length, type: Number }, null, null, null, null])
+    // Tutte le sedi attive, anche a zero giorni; quelle archiviate solo se usate nel mese.
+    ...placeDefs.map(x => ({ ...x, n: sortedPlaces.filter(p => p.kind === x.id).length })).filter(x => !x.archived_at || x.n > 0)
+      .map(x => [{ value: x.name, type: String }, { value: x.n, type: Number }, null, null, null, null])
   ];
   return [
     { data: detail, sheet: 'Dettaglio', columns: [{ width: 12 }, { width: 12 }, { width: 10 }, { width: 18 }, { width: 20 }, { width: 30 }, { width: 7 }, { width: 44 }] },
@@ -88,9 +90,9 @@ export function buildSheets(entries, target, dayLen = TARGET, names = DEFAULT_NA
   ];
 }
 
-export async function exportMonth(entries, month, target, dayLen, names, titles, places, tasks) {
+export async function exportMonth(entries, month, target, dayLen, names, titles, places, tasks, placeDefs) {
   const { default: writeXlsxFile } = await import('write-excel-file/browser');
-  const blob = await writeXlsxFile(buildSheets(entries, target, dayLen, names, titles, places, tasks)).toBlob();
+  const blob = await writeXlsxFile(buildSheets(entries, target, dayLen, names, titles, places, tasks, placeDefs)).toBlob();
   const name = `monte-ore-${month}.xlsx`;
   const file = new File([blob], name, { type: blob.type || 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
   return saveFile(file);

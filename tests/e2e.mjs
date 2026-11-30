@@ -472,6 +472,39 @@ const s1 = await serve('dist', 4301);
   await p.waitForFunction(() => /Sede tolta/.test(document.getElementById('toast').textContent));
   assert.equal(await p.locator('.tripinfo').count(), 0);
   assert.equal(await p.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+
+  // Uffici personali: si aggiungono dalla scheda Task, la sigla segue il nome finché non la si cambia
+  await p.click('#tab-tasks');
+  await p.click('#add-office');
+  await p.fill('#o-name', 'Sede di Ivrea');
+  assert.equal(await p.inputValue('#o-short'), 'IV');
+  await p.click('#o-save');
+  await p.waitForSelector('#edit-office-sede-di-ivrea');
+  await p.click('#add-office');
+  await p.fill('#o-name', 'ufficio torino'); await p.click('#o-save');
+  assert.match(await p.textContent('#e-o-name'), /già/);
+  await p.click('#o-cancel');
+  await p.screenshot({ path: `${OUT}/uffici.png`, fullPage: true });
+  // Il nuovo ufficio si sceglie nel giorno e compare nel mese con la sua sigla
+  await p.click('#tab-day');
+  await p.click('label:has(#place-sede-di-ivrea)');
+  await p.waitForFunction(() => /Sede di Ivrea per/.test(document.getElementById('toast').textContent));
+  // Usato in un giorno non si elimina; archiviato sparisce dalle scelte ma resta nel giorno già segnato
+  await p.click('#tab-tasks');
+  await p.click('#del-office-sede-di-ivrea');
+  await p.waitForFunction(() => /archivialo/.test(document.getElementById('toast').textContent));
+  await p.click('#archive-office-sede-di-ivrea');
+  await p.waitForSelector('#restore-office-sede-di-ivrea');
+  await p.click('#del-office-milano');
+  await p.waitForFunction(() => !document.getElementById('del-office-milano'));
+  await p.click('#tab-day');
+  assert.equal(await p.isChecked('#place-sede-di-ivrea'), true);
+  await p.locator('.placecard').screenshot({ path: `${OUT}/sede-ufficio.png` });
+  assert.equal(await p.locator('#place-milano').count(), 0);
+  await p.click('#tab-month');
+  await p.waitForSelector('.bankfig');
+  assert.equal(await p.textContent('#cal-2026-11-05 .pl'), 'IV');
+  assert.match(await p.textContent('.legend.places'), /Sede di Ivrea 1 giorno/);
 }
 process.kill(-s1.pid);
 
@@ -621,6 +654,15 @@ const s2 = await serve('dist-remote', 4302);
   await p.waitForFunction(() => /Password aggiornata/.test(document.getElementById('toast').textContent));
   assert.deepEqual(calls.shift(), ['password', 'nuova-password']);
   assert.equal(new URL(p.url()).hash, '');
+
+  // Invito di un nuovo utente: entra già collegato e sceglie la sua prima password
+  await p.goto('about:blank');
+  await p.goto('http://localhost:4302/#access_token=x.eyJleHAiOjk5OTk5OTk5OTl9.y&expires_at=9999999999&expires_in=3600&refresh_token=r&token_type=bearer&type=invite');
+  await p.waitForSelector('#password-form');
+  assert.match(await p.textContent('.formtitle'), /Scegli la tua password/);
+  await p.fill('#new-password', 'prima-password'); await p.fill('#new-password-2', 'prima-password'); await p.click('#save-password');
+  await p.waitForFunction(() => /accedi con la tua email/.test(document.getElementById('toast').textContent));
+  assert.deepEqual(calls.shift(), ['password', 'prima-password']);
 
   await p.evaluate(() => localStorage.clear());
   // Il link della mail apre una pagina nuova: cambiare solo il # non ricaricherebbe l'app.

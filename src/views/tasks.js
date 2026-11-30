@@ -1,6 +1,6 @@
-// Vista Task: task aperte e terminate, e gestione dei progetti.
-import { COLORS, colorVar, fmt, slugify, validateProject, validateTaskDetails, estimateProgress, TITLE_MAX } from '../logic.js';
-import { store } from '../store.js';
+// Vista Task: task aperte e terminate, e gestione di progetti e uffici.
+import { COLORS, colorVar, fmt, slugify, validateProject, validateTaskDetails, estimateProgress, TITLE_MAX, officeShort, validateOffice } from '../logic.js';
+import { store, isNetworkError } from '../store.js';
 import * as sync from '../sync.js';
 import { S, who, freshDraft, refreshTasks, refreshProjects, knownFunctionals } from '../state.js';
 import { esc, keepFocus, toast, ICON, initials } from '../ui.js';
@@ -130,6 +130,58 @@ function projectFormHtml() {
   </form>`;
 }
 
+// Uffici: sono le sedi proposte nella scheda Giorno insieme a Smart working e Trasferta.
+function officeRow(o) {
+  const k = `data-id="${esc(o.id)}"`;
+  return `<div class="entry ${o.archived_at ? 'archived' : ''}">
+    <div class="tile swatch office" aria-hidden="true">${esc(o.short)}</div>
+    <div class="etext">
+      <div class="who">${esc(o.name)}${o.archived_at ? '<span class="tag">Archiviato</span>' : ''}</div>
+      <div class="who sub">Sigla ${esc(o.short)}</div>
+    </div>
+    ${S.officesReady ? `<div class="ops">
+      <button class="mini" data-act="editoffice" ${k} id="edit-office-${esc(o.id)}">Modifica</button>
+      ${o.archived_at
+        ? `<button class="mini" data-act="restoreoffice" ${k} id="restore-office-${esc(o.id)}">Ripristina</button>`
+        : `<button class="mini" data-act="archiveoffice" ${k} id="archive-office-${esc(o.id)}">Archivia</button>`}
+      <button class="mini" data-act="deloffice" ${k} id="del-office-${esc(o.id)}">Elimina</button>
+    </div>` : ''}
+  </div>`;
+}
+
+function officeFormHtml() {
+  const f = S.officeForm, e = f.errors;
+  return `<form id="office-form" novalidate>
+    <h3>${f.id ? 'Modifica ufficio' : 'Nuovo ufficio'}</h3>
+    <div class="field">
+      <label class="lbl" for="o-name">Nome</label>
+      <input class="input" id="o-name" value="${esc(f.name)}" maxlength="40" autocomplete="off" placeholder="Es. Ufficio Torino" ${e.name ? 'aria-invalid="true" aria-describedby="e-o-name"' : ''}>
+      ${e.name ? `<p class="err" id="e-o-name">${e.name}</p>` : ''}
+    </div>
+    <div class="field">
+      <label class="lbl" for="o-short">Sigla <span>(nel calendario del mese)</span></label>
+      <input class="input short" id="o-short" value="${esc(f.short)}" maxlength="3" autocomplete="off" autocapitalize="characters" placeholder="Es. TO" ${e.short ? 'aria-invalid="true" aria-describedby="e-o-short"' : ''}>
+      ${e.short ? `<p class="err" id="e-o-short">${e.short}</p>` : ''}
+    </div>
+    <div class="row">
+      <button class="btn primary" type="submit" id="o-save" ${S.busy ? 'disabled' : ''}>${f.id ? 'Salva modifiche' : 'Aggiungi ufficio'}</button>
+      <button class="btn" type="button" data-act="canceloffice" id="o-cancel">Annulla</button>
+    </div>
+  </form>`;
+}
+
+function officesHtml() {
+  const offices = [...S.offices].sort((a, b) => Boolean(a.archived_at) - Boolean(b.archived_at));
+  return `<section class="day" id="offices">
+    <h2 class="mhead">Uffici</h2>
+    ${offices.length ? `<div class="list">${offices.map(officeRow).join('')}</div>` : '<p class="empty">Nessun ufficio. Aggiungi le sedi dove lavori, se ti servono.</p>'}
+    ${!S.officesReady ? '' : S.officeForm ? officeFormHtml() : `<div><button class="btn wide" data-act="addoffice" id="add-office">${ICON.plus}Aggiungi ufficio</button></div>`}
+    <p class="empty small">${S.officesReady
+      ? "Gli uffici si scelgono in \"Dove lavori\" insieme a Smart working e Trasferta, che ci sono sempre. Un ufficio archiviato non si propone più ma resta nei giorni già segnati. Si può eliminare solo un ufficio mai usato."
+      : 'Per aggiungere o modificare gli uffici va aggiornato il database (migrazione 0005).'}</p>
+  </section>`;
+}
+
 export function renderTasks() {
   const app = document.getElementById('app');
   const open = S.tasks.filter(t => !t.done_at);
@@ -147,7 +199,8 @@ export function renderTasks() {
         ${projects.length ? `<div class="list">${projects.map(projectRow).join('')}</div>` : '<p class="empty">Nessun progetto. Aggiungine uno per registrare le ore.</p>'}
         ${S.projectForm ? projectFormHtml() : `<div><button class="btn wide" data-act="addproject" id="add-project">${ICON.plus}Aggiungi progetto</button></div>`}
         <p class="empty small">Un progetto archiviato non si propone più quando registri le ore, ma resta nei totali e nell'export. Si può eliminare solo un progetto senza task.</p>
-      </section>`;
+      </section>
+      ${officesHtml()}`;
   });
 }
 
@@ -215,7 +268,63 @@ async function removeProject(id) {
   } catch { toast('Non posso eliminare un progetto con delle task: archivialo.'); }
 }
 
+async function saveOffice() {
+  if (S.busy) return;
+  const f = S.officeForm;
+  const { errors, value } = validateOffice(f, S.offices, f.id);
+  f.errors = errors;
+  if (Object.keys(errors).length) { render(); document.getElementById(errors.name ? 'o-name' : 'o-short')?.focus(); return; }
+  S.busy = true; render();
+  try {
+    if (f.id) await store.updateOffice(f.id, value);
+    else await store.addOffice({ id: slugify(value.name, S.offices.map(o => o.id), 'ufficio'), ...value });
+    S.officeForm = null;
+    S.busy = false;
+    await afterProjects();
+    toast(f.id ? `Ufficio aggiornato: ${value.name}.` : `Ufficio aggiunto: ${value.name}.`);
+  } catch {
+    S.busy = false; render();
+    toast("Non sono riuscito a salvare l'ufficio. Controlla la connessione e riprova.");
+  }
+}
+
+async function setOfficeArchived(id, archived) {
+  const o = S.offices.find(x => x.id === id);
+  try {
+    await store.updateOffice(id, { archived_at: archived ? new Date().toISOString() : null });
+    await afterProjects();
+    if (archived) toast(`Ufficio archiviato: ${o.name}.`, async () => { await store.updateOffice(id, { archived_at: null }); await afterProjects(); });
+    else toast(`Ufficio ripristinato: ${o.name}.`);
+  } catch { toast('Operazione non riuscita. Controlla la connessione e riprova.'); }
+}
+
+async function removeOffice(id) {
+  const o = S.offices.find(x => x.id === id);
+  try {
+    await store.removeOffice(id);
+    await afterProjects();
+    toast(`Ufficio eliminato: ${o.name}.`);
+  } catch (err) {
+    toast(isNetworkError(err) ? 'Operazione non riuscita. Controlla la connessione e riprova.' : `${o.name} è già segnato in alcuni giorni: archivialo invece di eliminarlo.`);
+  }
+}
+
 export const actions = {
+  addoffice: () => {
+    S.officeForm = { id: null, name: '', short: '', shortTouched: false, errors: {} };
+    render();
+    document.getElementById('o-name')?.focus();
+  },
+  editoffice: b => {
+    const o = S.offices.find(x => x.id === b.dataset.id);
+    S.officeForm = { id: o.id, name: o.name, short: o.short, shortTouched: true, errors: {} };
+    render();
+    document.getElementById('o-name')?.focus();
+  },
+  canceloffice: () => { S.officeForm = null; render(); },
+  archiveoffice: b => setOfficeArchived(b.dataset.id, true),
+  restoreoffice: b => setOfficeArchived(b.dataset.id, false),
+  deloffice: b => removeOffice(b.dataset.id),
   edittitle: b => {
     const t = S.tasks.find(x => x.who === b.dataset.who && x.code === b.dataset.code);
     S.taskEdit = { who: t.who, code: t.code, title: t.title || '', functional: t.functional || '', estimate: t.estimate ? fmt(t.estimate) : '', errors: {} };
@@ -246,6 +355,16 @@ export const actions = {
 
 export function onInput(t) {
   if (t.id === 'p-name' && S.projectForm) S.projectForm.name = t.value;
+  // La sigla segue il nome finché non la si scrive a mano.
+  if (t.id === 'o-name' && S.officeForm) {
+    S.officeForm.name = t.value;
+    if (!S.officeForm.shortTouched) {
+      S.officeForm.short = officeShort(t.value);
+      const el = document.getElementById('o-short');
+      if (el) el.value = S.officeForm.short;
+    }
+  }
+  if (t.id === 'o-short' && S.officeForm) { S.officeForm.short = t.value.toUpperCase(); S.officeForm.shortTouched = true; }
   if (t.id === 't-title' && S.taskEdit) S.taskEdit.title = t.value;
   if (t.id === 't-func' && S.taskEdit) S.taskEdit.functional = t.value;
   if (t.id === 't-est' && S.taskEdit) S.taskEdit.estimate = t.value;
@@ -253,4 +372,4 @@ export function onInput(t) {
 export function onChange(t) {
   if (t.name === 'pcolor' && S.projectForm) S.projectForm.color = t.value;
 }
-export const onSubmit = { 'project-form': saveProject, 'title-form': saveDetails };
+export const onSubmit = { 'project-form': saveProject, 'title-form': saveDetails, 'office-form': saveOffice };

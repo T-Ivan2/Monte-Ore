@@ -8,7 +8,7 @@ web
 
 ## Users
 
-Un solo utente: il proprietario dell'app, consulente che lavora in contemporanea per più clienti (oggi Shüco, Inpeco e Poltrona Frau) su task ServiceNow. Nessun altro usa l'app e non sono previsti altri utenti.
+Il proprietario dell'app, consulente che lavora in contemporanea per più clienti (oggi Shüco, Inpeco e Poltrona Frau) su task ServiceNow, e i colleghi che invita. Ogni utente ha il proprio timesheet, separato dagli altri: progetti, task, uffici, sedi, impostazioni e promemoria. Non c'è registrazione libera: si entra solo su invito dal pannello di Supabase.
 
 ## Product Purpose
 
@@ -16,7 +16,7 @@ Registrare ogni giorno le ore lavorate per cliente e task ServiceNow, oppure le 
 
 ## Positioning
 
-È costruita attorno a una persona sola e al suo calendario: sa quali sono i suoi giorni lavorativi, le sue ore previste, i festivi italiani e le task aperte, e lo ricorda con promemoria che permettono di registrare direttamente dalla notifica.
+È costruita attorno a ogni singola persona e al suo calendario: sa quali sono i suoi giorni lavorativi, le sue ore previste, i festivi italiani e le task aperte, e lo ricorda con promemoria che permettono di registrare direttamente dalla notifica. Non ci sono viste di gruppo né condivisione di dati tra utenti.
 
 ## Operating Context
 
@@ -32,6 +32,7 @@ Registrare ogni giorno le ore lavorate per cliente e task ServiceNow, oppure le 
 - Assenze fisse: Ferie, Permesso, Altro.
 - Ore previste configurabili da lunedì a venerdì; weekend e festivi nazionali senza ore previste ma registrabili.
 - Progetti gestiti dall'app (nome, colore da una palette di 8, archivio).
+- Sede di ogni giorno, facoltativa: gli uffici di ciascun utente (nome, sigla, archivio) più Smart working e Trasferta, uguali per tutti.
 - Lingua: solo italiano.
 - Stack: Vite senza framework, Supabase, Netlify; nessuna risorsa esterna (font serviti dal sito, CSP restrittiva).
 
