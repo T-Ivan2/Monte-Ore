@@ -2,7 +2,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { describe, it, expect } from 'vitest';
 import { PGlite } from '@electric-sql/pglite';
 import { holidayName, monthDays, monday, validateEntry, romeNow, dueTimes, fmt, targetFor, validDayHours, dayLength, slugify, validateProject, colorVar, normalizeTitle, taskLabel,
-  validateTaskDetails, estimateProgress, validatePlace, placeText } from '../src/logic.js';
+  validateTaskDetails, estimateProgress, validatePlace, placeText, placeChoices, placeInfo, officeShort, validateOffice, DEFAULT_OFFICES } from '../src/logic.js';
 import { buildSheets } from '../src/export.js';
 import { runReminders } from '../netlify/lib/reminders.mjs';
 
@@ -82,13 +82,34 @@ describe('dettagli delle task e sede', () => {
     expect(estimateProgress(45, 40)).toEqual({ pct: 100, over: true, left: 0 });
   });
   it('chiede il luogo solo in trasferta', () => {
-    expect(validatePlace({ kind: 'torino', place: 'x', client: 'y' })).toEqual({ errors: {}, value: { kind: 'torino', place: null, client: null } });
+    expect(validatePlace({ kind: 'torino', place: 'x', client: 'y' }, DEFAULT_OFFICES)).toEqual({ errors: {}, value: { kind: 'torino', place: null, client: null } });
+    expect(validatePlace({ kind: 'torino' }).errors.kind).toBeTruthy();
+    expect(validatePlace({ kind: 'smart' }).errors).toEqual({});
+    expect(validatePlace({ kind: 'ufficio-x' }, null).errors).toEqual({});
+    expect(validatePlace({ kind: 'Ufficio X' }, null).errors.kind).toBeTruthy();
     expect(validatePlace({ kind: 'trasferta', place: ' ', client: '' }).errors.place).toMatch(/dove/);
     expect(validatePlace({ kind: 'trasferta', place: ' Bologna ', client: ' Inpeco ' }).value).toEqual({ kind: 'trasferta', place: 'Bologna', client: 'Inpeco' });
     expect(validatePlace({ kind: 'trasferta', place: 'Roma', client: '' }).value.client).toBeNull();
     expect(validatePlace({ kind: 'luna' }).errors.kind).toBeTruthy();
     expect(placeText({ kind: 'trasferta', place: 'Roma', client: 'Inpeco' })).toBe('Trasferta · Roma · Inpeco');
     expect(placeText({ kind: 'smart' })).toBe('Smart working');
+    expect(placeText({ kind: 'torino' }, DEFAULT_OFFICES)).toBe('Ufficio Torino');
+  });
+  it('propone uffici attivi e sedi fisse, con sigla e nome unici', () => {
+    const offices = [{ id: 'torino', name: 'Ufficio Torino', short: 'TO', archived_at: null }, { id: 'ivrea', name: 'Sede Ivrea', short: 'IV', archived_at: '2026-10-01' }];
+    expect(placeChoices(offices).map(p => p.id)).toEqual(['torino', 'smart', 'trasferta']);
+    expect(placeChoices(offices, 'ivrea').map(p => p.id)).toEqual(['torino', 'ivrea', 'smart', 'trasferta']);
+    expect(placeInfo('ivrea', offices).short).toBe('IV');
+    expect(['Ufficio Torino', 'Sede di Ivrea', 'Milano', 'Ufficio', 'Città Studi', ''].map(officeShort)).toEqual(['TO', 'IV', 'MI', 'UF', 'CI', '']);
+    expect(validateOffice({ name: '  Sede   Aosta ', short: 'ao ' }, offices)).toEqual({ errors: {}, value: { name: 'Sede Aosta', short: 'AO' } });
+    expect(validateOffice({ name: 'ufficio torino', short: 'TO' }, offices).errors.name).toMatch(/già/);
+    expect(validateOffice({ name: 'Ufficio Torino', short: 'TO' }, offices, 'torino').errors).toEqual({});
+    expect(validateOffice({ name: 'Smart Working', short: 'SW' }, offices).errors.name).toMatch(/sedi/);
+    expect(validateOffice({ name: '', short: '' }, offices).errors).toMatchObject({ name: expect.any(String), short: expect.any(String) });
+    expect(validateOffice({ name: 'Aosta', short: 'AOST' }, offices).errors.short).toBeTruthy();
+    expect(slugify('Ufficio Torino', ['torino'], 'ufficio')).toBe('ufficio-torino');
+    expect(slugify('!!!', [], 'ufficio')).toBe('ufficio');
+    expect(slugify('Smart', [])).toBe('smart-2');
   });
 });
 
@@ -334,6 +355,46 @@ describe('schema database', () => {
     await as(db, U2);
     expect((await db.query('select * from day_places')).rows).toHaveLength(0);
   });
+  it('tiene uffici personali e li lega alle sedi dei giorni', async () => {
+    const db = await dbReady();
+    await as(db, U1);
+    // Gli utenti già presenti ricevono Torino e Milano.
+    expect((await db.query('select id, short from offices order by created_at')).rows).toEqual([{ id: 'torino', short: 'TO' }, { id: 'milano', short: 'MI' }]);
+    const put = (day, kind) => db.exec(`insert into day_places (day, kind) values ('${day}', '${kind}')`);
+    await db.exec(`insert into offices (id, name, short) values ('ivrea', 'Sede Ivrea', 'IV')`);
+    await expect(put('2026-11-04', 'ivrea')).resolves.toBeTruthy();
+    await expect(put('2026-11-05', 'smart')).resolves.toBeTruthy();
+    await expect(put('2026-11-06', 'casa')).rejects.toThrow();
+    // Un ufficio usato non si elimina, uno libero sì.
+    await expect(db.exec(`delete from offices where id = 'ivrea'`)).rejects.toThrow();
+    await expect(db.exec(`delete from offices where id = 'milano'`)).resolves.toBeTruthy();
+    for (const bad of [`('smart', 'Casa', 'CA')`, `('aosta', 'Trasferta', 'AO')`, `('aosta', 'Aosta', 'aos')`, `('aosta', 'Aosta', 'AOST')`, `('aosta', 'sede ivrea', 'AO')`]) {
+      await expect(db.exec(`insert into offices (id, name, short) values ${bad}`)).rejects.toThrow();
+    }
+    // Gli uffici di un altro utente non si vedono e non si possono usare.
+    await as(db, U2);
+    expect((await db.query('select id from offices order by created_at')).rows.map(r => r.id)).toEqual(['torino', 'milano']);
+    await expect(put('2026-11-04', 'ivrea')).rejects.toThrow();
+    await db.exec(`insert into offices (id, name, short) values ('ivrea', 'Sede Ivrea', 'IV')`);
+    await expect(put('2026-11-04', 'ivrea')).resolves.toBeTruthy();
+  });
+  it('porta le sedi già salvate sugli uffici in tabella', async () => {
+    const db = new PGlite();
+    await db.exec(`
+      create schema auth; create table auth.users (id uuid primary key);
+      create role authenticated; create role service_role;
+      create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('app.uid', true), '')::uuid $$;
+      grant usage on schema auth to authenticated;
+      insert into auth.users values ('${U1}');
+    `);
+    for (const f of MIGRATIONS.filter(f => f < '0005')) await db.exec(readFileSync(`supabase/migrations/${f}`, 'utf8'));
+    await db.exec(`insert into day_places (user_id, day, kind) values ('${U1}', '2026-11-04', 'milano'), ('${U1}', '2026-11-05', 'smart')`);
+    await db.exec(readFileSync('supabase/migrations/0005_offices.sql', 'utf8'));
+    await as(db, U1);
+    expect((await db.query('select day::text, kind, office from day_places order by day')).rows)
+      .toEqual([{ day: '2026-11-04', kind: 'milano', office: 'milano' }, { day: '2026-11-05', kind: 'smart', office: null }]);
+    await expect(db.exec(`delete from offices where id = 'milano'`)).rejects.toThrow();
+  });
   it('lega voci, task e progetti', async () => {
     const db = await dbReady();
     await as(db, U1);
@@ -414,6 +475,15 @@ describe('export', () => {
     expect(presence[1].slice(2, 6).map(c => c.value)).toEqual(['Ufficio Torino', '', '', 2]);
     expect(presence[2].slice(2, 5).map(c => c.value)).toEqual(['Trasferta', 'Bologna', 'Inpeco']);
     expect(presence.find(r => r[0]?.value === 'Trasferta')[1].value).toBe(1);
+  });
+  it('nel foglio Presenze usa gli uffici dell\'utente, quelli archiviati solo se usati', () => {
+    const defs = [{ id: 'ivrea', name: 'Sede Ivrea', short: 'IV' }, { id: 'aosta', name: 'Sede Aosta', short: 'AO', archived_at: '2026-10-01' },
+      { id: 'old', name: 'Vecchio ufficio', short: 'VU', archived_at: '2026-10-01' }, { id: 'smart', name: 'Smart working', short: 'SW' }];
+    const presence = buildSheets([], 8, 8, undefined, {}, [{ day: '2026-11-04', kind: 'ivrea' }, { day: '2026-11-05', kind: 'aosta' }], [], defs)
+      .find(x => x.sheet === 'Presenze').data;
+    expect(presence[1][2].value).toBe('Sede Ivrea');
+    const counts = presence.slice(presence.findIndex(r => r[0]?.value === 'Sede') + 1).map(r => [r[0].value, r[1].value]);
+    expect(counts).toEqual([['Sede Ivrea', 1], ['Sede Aosta', 1], ['Smart working', 0]]);
   });
   it('usa i nomi dei progetti dell\'utente', () => {
     const [detail, summary] = buildSheets([{ day: '2026-11-04', who: 'acme', hours: 2, code: 'A1', description: '' }], 8, 8, { acme: 'Acme srl' });

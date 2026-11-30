@@ -1,6 +1,6 @@
 // Stato dell'app e calcoli che ne derivano. Le viste leggono e modificano S, poi chiamano render().
 import {
-  ABSENCES, DEFAULT_DAY_HOURS, colorVar, findCopySource, key, addDays, monday, weekDays, fmt, isWeekend, holidayName, monthBounds, targetFor
+  ABSENCES, DEFAULT_DAY_HOURS, DEFAULT_OFFICES, colorVar, findCopySource, key, addDays, monday, weekDays, fmt, isWeekend, holidayName, monthBounds, targetFor
 } from './logic.js';
 import { store, isNetworkError } from './store.js';
 import { overlay, overlayTasks, overlayPlaces } from './outbox.js';
@@ -16,6 +16,9 @@ export const S = {
   placeEdit: null, // trasferta in compilazione: { place, client, errors }
   tasks: [],
   projects: [],
+  offices: DEFAULT_OFFICES, // uffici dell'utente: { id, name, short, archived_at }
+  officesReady: false, // false finché la tabella degli uffici non risponde: si usano quelli di partenza e non si modificano
+  officeForm: null, // { id: null per un nuovo ufficio, name, short, shortTouched, errors }
   loaded: new Set(),
   times: [],
   dayHours: DEFAULT_DAY_HOURS,
@@ -97,7 +100,16 @@ export async function refreshTasks() {
   catch (err) { if (!isNetworkError(err)) throw err; }
   S.tasks = overlayTasks(taskBase, pendingOps());
 }
-export async function refreshProjects() { S.projects = await store.listProjects(); }
+// Progetti e uffici, che si gestiscono dalla stessa scheda.
+export async function refreshProjects() { [S.projects] = await Promise.all([store.listProjects(), refreshOffices()]); }
+// Gli uffici non devono bloccare l'app: senza tabella (migrazione 0005 non ancora fatta) o senza risposta restano quelli di partenza.
+async function refreshOffices() {
+  try {
+    const rows = await store.listOffices();
+    S.officesReady = Array.isArray(rows);
+    if (rows) S.offices = rows;
+  } catch (err) { console.warn('uffici non disponibili', err?.message || err); S.officesReady = false; }
+}
 // Le sedi non devono bloccare il caricamento delle ore: senza la tabella (migrazione non ancora fatta) restano vuote.
 async function loadPlaces(from, to) {
   try { return await store.listPlaces(from, to); }

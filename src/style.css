@@ -175,6 +175,8 @@ button.entry:hover { background: color-mix(in srgb, var(--soft) 55%, transparent
 .tile { order: -1; display: flex; align-items: baseline; justify-content: center; gap: 2px; min-width: 50px; padding: 12px 8px; border-radius: 13px; background: color-mix(in srgb, var(--client) 17%, var(--surface)); font: 700 18px/1.2 var(--font-display); white-space: nowrap; align-self: start; }
 .tile small { font: 600 12px var(--font-body); }
 .tile.swatch { background: var(--client); color: var(--surface); font-size: 15px; letter-spacing: .02em; }
+/* Uffici: la sigla come nel calendario del mese, senza colore di progetto. */
+.tile.swatch.office { background: var(--soft); color: var(--ink); }
 .chev { width: 16px; height: 16px; color: var(--muted); }
 .who { font-weight: 600; }
 .who.sub { font-weight: 400; font-size: 14px; color: var(--muted); }

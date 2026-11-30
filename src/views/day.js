@@ -1,5 +1,5 @@
 // Vista Giorno: settimana, voci del giorno e modulo per registrare le ore.
-import { ABSENCES, DOW, fmt, parse, addDays, weekDays, isAbsence, validateEntry, parseHours, normalizeCode, TITLE_MAX, PLACES, placeInfo, validatePlace, estimateProgress } from '../logic.js';
+import { ABSENCES, DOW, fmt, parse, addDays, weekDays, isAbsence, validateEntry, parseHours, normalizeCode, TITLE_MAX, placeChoices, placeInfo, validatePlace, estimateProgress } from '../logic.js';
 import * as sync from '../sync.js';
 import {
   S, today, dayEntries, dayTotal, target, rest, offLabel, activeProjects, who, openTasks, taskChoice, freshDraft,
@@ -178,7 +178,7 @@ function estText(t) {
 function placeHtml() {
   const cur = placeOf(S.selected), f = S.placeEdit;
   const chosen = f ? 'trasferta' : cur?.kind;
-  const chips = PLACES.map(p => `<label class="${p.id === 'trasferta' ? 'trip' : ''}"><input type="radio" name="place" id="place-${p.id}" value="${p.id}" ${chosen === p.id ? 'checked' : ''}>${p.name}${ICON.tick}</label>`).join('');
+  const chips = placeChoices(S.offices, cur?.kind).map(p => `<label class="${p.id === 'trasferta' ? 'trip' : ''}"><input type="radio" name="place" id="place-${p.id}" value="${p.id}" ${chosen === p.id ? 'checked' : ''}>${p.name}${ICON.tick}</label>`).join('');
   let extra = '';
   if (f) {
     const e = f.errors || {};
@@ -216,7 +216,7 @@ async function savePlace(value) {
     S.places = S.places.filter(p => p.day !== day).concat(value ? [{ day, ...value }] : []);
     S.placeEdit = null;
     render();
-    const what = value ? (value.kind === 'trasferta' ? `Trasferta a ${value.place}` : placeInfo(value.kind).name) : 'Sede tolta';
+    const what = value ? (value.kind === 'trasferta' ? `Trasferta a ${value.place}` : placeInfo(value.kind, S.offices).name) : 'Sede tolta';
     toast(`${what}${value ? ' per ' + shortLabel(day) : ''}.${later(queued)}`, async () => {
       await sync.setPlace(day, before ? { kind: before.kind, place: before.place ?? null, client: before.client ?? null } : null);
       S.places = S.places.filter(p => p.day !== day).concat(before ? [before] : []);
@@ -226,7 +226,7 @@ async function savePlace(value) {
 async function submitPlace() {
   const f = S.placeEdit;
   if (!f) return;
-  const { errors, value } = validatePlace({ kind: 'trasferta', place: f.place, client: f.client });
+  const { errors, value } = validatePlace({ kind: 'trasferta', place: f.place, client: f.client }, S.offices);
   f.errors = errors;
   if (Object.keys(errors).length) { render(); document.getElementById(errors.place ? 'pl-place' : 'pl-client')?.focus(); return; }
   await savePlace(value);

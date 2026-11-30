@@ -1,6 +1,6 @@
 // Struttura della pagina e scelta della vista da disegnare.
 import { S } from './state.js';
-import { isLocal } from './store.js';
+import { isLocal, authLink } from './store.js';
 import { esc, ICON, MARK } from './ui.js';
 import { renderDay } from './views/day.js';
 import { renderTasks } from './views/tasks.js';
@@ -46,13 +46,15 @@ export function renderReset({ message = '', sent = false } = {}) {
   </main>`;
 }
 
-// Dopo il link della mail: nuova password.
+// Dopo il link della mail: nuova password, oppure la prima per chi arriva da un invito.
 export function renderNewPassword(message = '') {
+  const invite = authLink.invite;
   root.innerHTML = `<main class="wrap narrow">
     <h1 class="brand">${MARK}Monte Ore</h1>
     <form id="password-form" novalidate>
-      <h2 class="formtitle">Scegli una nuova password</h2>
-      <div class="field"><label class="lbl" for="new-password">Nuova password <span>(almeno 8 caratteri)</span></label><input class="input" id="new-password" type="password" autocomplete="new-password" minlength="8" required></div>
+      <h2 class="formtitle">${invite ? 'Scegli la tua password' : 'Scegli una nuova password'}</h2>
+      ${invite ? '<p class="empty">Ti servirà per accedere dagli altri dispositivi e quando la sessione scade.</p>' : ''}
+      <div class="field"><label class="lbl" for="new-password">${invite ? 'Password' : 'Nuova password'} <span>(almeno 8 caratteri)</span></label><input class="input" id="new-password" type="password" autocomplete="new-password" minlength="8" required></div>
       <div class="field"><label class="lbl" for="new-password-2">Ripetila</label><input class="input" id="new-password-2" type="password" autocomplete="new-password" required></div>
       ${message ? `<p class="err" role="alert">${esc(message)}</p>` : ''}
       <div class="row"><button class="btn primary" type="submit" id="save-password">Salva e accedi</button></div>

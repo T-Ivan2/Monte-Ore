@@ -1,12 +1,13 @@
 // Accesso ai dati. Senza variabili Supabase l'app gira in locale nel browser, utile per sviluppo e test.
 import { createClient } from '@supabase/supabase-js';
-import { DEFAULT_DAY_HOURS, DEFAULT_PROJECTS, validDayHours } from './logic.js';
+import { DEFAULT_DAY_HOURS, DEFAULT_PROJECTS, DEFAULT_OFFICES, validDayHours } from './logic.js';
 
 const URL = import.meta.env.VITE_SUPABASE_URL;
 const ANON = import.meta.env.VITE_SUPABASE_ANON_KEY;
 export const isLocal = !URL || !ANON;
 
-// Link arrivato dalla mail di recupero password, oppure con un errore (per esempio scaduto).
+// Link arrivato dalla mail di recupero password o di invito, oppure con un errore (per esempio scaduto).
+// Con l'invito la persona entra già collegata e sceglie la sua prima password, come nel recupero.
 // Va letto prima che Supabase pulisca l'indirizzo.
 export const authLink = (() => {
   if (typeof location === 'undefined') return {};
@@ -14,7 +15,8 @@ export const authLink = (() => {
   const error = Boolean(p.get('error') || p.get('error_code'));
   // Toglie l'errore dall'indirizzo, così non ricompare a ogni ricaricamento.
   if (error) history.replaceState(null, '', location.pathname + location.search);
-  return { recovery: p.get('type') === 'recovery', error };
+  const type = p.get('type');
+  return { recovery: type === 'recovery' || type === 'invite', invite: type === 'invite', error };
 })();
 const DEFAULT_TIMES = ['13:00', '17:30'];
 
@@ -96,6 +98,17 @@ function supabaseStore() {
     async setTaskTitle(who, code, title) { must(await db.from('tasks').update({ title: title || null }).eq('who', who).eq('code', code)); },
     // Dettagli della task (titolo, funzionale, ore stimate): si aggiornano solo i campi passati.
     async setTaskDetails(who, code, patch) { must(await db.from('tasks').update(patch).eq('who', who).eq('code', code)); },
+    // Uffici dell'utente. Senza la tabella (migrazione 0005 non ancora eseguita) restituisce null.
+    async listOffices() {
+      return readThrough('offices', async () => {
+        const res = await db.from('offices').select('id, name, short, archived_at, created_at').order('created_at');
+        if (MISSING_TABLE.includes(res.error?.code)) return null;
+        return must(res);
+      });
+    },
+    async addOffice(o) { return must(await db.from('offices').insert(o).select('id, name, short, archived_at, created_at').single()); },
+    async updateOffice(id, patch) { must(await db.from('offices').update(patch).eq('id', id)); },
+    async removeOffice(id) { must(await db.from('offices').delete().eq('id', id)); },
     // Sede di lavoro di ogni giorno. null la toglie.
     async listPlaces(from, to) {
       return readThrough(`places:${from}:${to}`, async () => must(await db.from('day_places').select('day, kind, place, client').gte('day', from).lte('day', to)));
@@ -143,8 +156,8 @@ function localStore() {
   const read = () => {
     let s;
     try { s = JSON.parse(localStorage.getItem(KEY)); } catch { /* riparte da vuoto */ }
-    const projects = DEFAULT_PROJECTS.map((p, i) => ({ ...p, archived_at: null, created_at: new Date(Date.UTC(2026, 0, 1, 0, 0, i)).toISOString() }));
-    return { entries: [], tasks: [], projects, places: [], times: DEFAULT_TIMES, dayHours: DEFAULT_DAY_HOURS, ...s };
+    const since = (x, i) => ({ ...x, archived_at: null, created_at: new Date(Date.UTC(2026, 0, 1, 0, 0, i)).toISOString() });
+    return { entries: [], tasks: [], projects: DEFAULT_PROJECTS.map(since), offices: DEFAULT_OFFICES.map(since), places: [], times: DEFAULT_TIMES, dayHours: DEFAULT_DAY_HOURS, ...s };
   };
   const touch = (s, e) => {
     if (!e.code) return;
@@ -209,6 +222,19 @@ function localStore() {
     async setTaskDetails(who, code, patch) {
       const s = read(), t = s.tasks.find(x => x.who === who && x.code === code);
       if (t) { Object.assign(t, patch); write(s); }
+    },
+    async listOffices() { return read().offices; },
+    async addOffice(o) {
+      const s = read(), row = { ...o, archived_at: o.archived_at ?? null, created_at: new Date().toISOString() };
+      if (s.offices.some(x => x.id === o.id)) throw new Error('duplicate');
+      s.offices.push(row); write(s); return row;
+    },
+    async updateOffice(id, patch) { const s = read(); Object.assign(s.offices.find(o => o.id === id), patch); write(s); },
+    // Come nel database: un ufficio usato in qualche giorno non si può eliminare.
+    async removeOffice(id) {
+      const s = read();
+      if (s.places.some(p => p.kind === id)) throw new Error('in use');
+      s.offices = s.offices.filter(o => o.id !== id); write(s);
     },
     async listPlaces(from, to) { return read().places.filter(p => p.day >= from && p.day <= to); },
     async listAllPlaces() { return [...read().places].sort((a, b) => a.day.localeCompare(b.day)); },

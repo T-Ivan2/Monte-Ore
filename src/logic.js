@@ -88,10 +88,10 @@ export const dayLength = dayHours => {
 };
 
 // Identificativo stabile per un nuovo progetto, ricavato dal nome. Non cambia se il progetto viene rinominato.
-export function slugify(name, taken = []) {
+export function slugify(name, taken = [], fallback = 'progetto') {
   const base = String(name).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 30) || 'progetto';
-  const used = new Set([...taken, ...ABSENCES.map(a => a.id)]);
+    .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 30) || fallback;
+  const used = new Set([...taken, ...ABSENCES.map(a => a.id), 'smart', 'trasferta']);
   let id = base;
   for (let n = 2; used.has(id); n++) id = `${base}-${n}`;
   return id;
@@ -146,18 +146,26 @@ export function estimateProgress(hours, estimate) {
   return { pct: Math.min(100, Math.round((hours / estimate) * 100)), over: hours > estimate, left: Math.max(0, estimate - hours) };
 }
 
-/* SEDE DI LAVORO: dove si lavora ogni giorno. */
-export const PLACES = [
-  { id: 'torino', name: 'Ufficio Torino', short: 'TO' },
-  { id: 'milano', name: 'Ufficio Milano', short: 'MI' },
+/* SEDE DI LAVORO: dove si lavora ogni giorno. Gli uffici sono di ciascun utente; Smart working e Trasferta ci sono sempre. */
+export const FIXED_PLACES = [
   { id: 'smart', name: 'Smart working', short: 'SW' },
   { id: 'trasferta', name: 'Trasferta', short: 'TR' }
 ];
-export const placeInfo = kind => PLACES.find(p => p.id === kind) || null;
+// Gli uffici stanno nel database; questi sono quelli di partenza della modalità locale.
+export const DEFAULT_OFFICES = [
+  { id: 'torino', name: 'Ufficio Torino', short: 'TO' },
+  { id: 'milano', name: 'Ufficio Milano', short: 'MI' }
+];
+const PLACE_ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
+// Sedi da proporre: uffici attivi, poi le sedi fisse. keep tiene comunque un ufficio archiviato (quello già scelto).
+export const placeChoices = (offices = [], keep = null) => [...offices.filter(o => !o.archived_at || o.id === keep), ...FIXED_PLACES];
+// Nome e sigla di una sede, anche se l'ufficio è archiviato.
+export const placeInfo = (kind, offices = []) => FIXED_PLACES.find(p => p.id === kind) || offices.find(o => o.id === kind) || null;
 // Solo la trasferta ha luogo (obbligatorio) e cliente (facoltativo).
-export function validatePlace(draft) {
+// Con offices null controlla solo la forma della sede (per i backup, dove gli uffici si verificano dopo).
+export function validatePlace(draft, offices = []) {
   const errors = {};
-  if (!placeInfo(draft.kind)) errors.kind = 'Scegli dove lavori.';
+  if (offices === null ? !PLACE_ID.test(draft.kind ?? '') : !placeInfo(draft.kind, offices)) errors.kind = 'Scegli dove lavori.';
   if (draft.kind !== 'trasferta') return { errors, value: { kind: draft.kind, place: null, client: null } };
   const place = normalizeTitle(draft.place), client = normalizeTitle(draft.client);
   if (!place) errors.place = 'Scrivi dove sei in trasferta, ad esempio la città.';
@@ -166,7 +174,26 @@ export function validatePlace(draft) {
   return { errors, value: { kind: 'trasferta', place: place || null, client: client || null } };
 }
 // Descrizione breve di una sede, per elenchi e Excel.
-export const placeText = p => !p ? '' : p.kind === 'trasferta' ? ['Trasferta', p.place, p.client].filter(Boolean).join(' · ') : placeInfo(p.kind)?.name ?? '';
+export const placeText = (p, offices = []) => !p ? '' : p.kind === 'trasferta' ? ['Trasferta', p.place, p.client].filter(Boolean).join(' · ') : placeInfo(p.kind, offices)?.name ?? '';
+
+// Sigla proposta per un ufficio: le prime due lettere della parola che conta ("Ufficio di Torino" → TO).
+const FILLER = ['UFFICIO', 'UFFICI', 'SEDE', 'DI', 'DEL', 'DELLA', 'DA', 'A', 'IN'];
+export function officeShort(name) {
+  const words = String(name ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().match(/[A-Z0-9]+/g) || [];
+  return (words.find(w => !FILLER.includes(w)) || words[0] || '').slice(0, 2);
+}
+export function validateOffice(draft, offices = [], selfId = null) {
+  const errors = {};
+  const name = String(draft.name ?? '').trim().replace(/\s+/g, ' ');
+  const short = String(draft.short ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, '').toUpperCase();
+  const same = x => x.toLocaleLowerCase('it') === name.toLocaleLowerCase('it');
+  if (!name) errors.name = "Inserisci il nome dell'ufficio.";
+  else if (name.length > 40) errors.name = 'Il nome può avere al massimo 40 caratteri.';
+  else if (offices.some(o => o.id !== selfId && same(o.name))) errors.name = 'Esiste già un ufficio con questo nome.';
+  else if (FIXED_PLACES.some(p => same(p.name))) errors.name = `${name} c'è già tra le sedi.`;
+  if (!/^[A-Z0-9]{1,3}$/.test(short)) errors.short = 'La sigla ha da 1 a 3 lettere o cifre, ad esempio TO.';
+  return { errors, value: { name, short } };
+}
 
 export function validateEntry(draft, otherHours = 0) {
   const errors = {};

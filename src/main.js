@@ -73,7 +73,7 @@ const submits = {
     try {
       await store.updatePassword(pw);
       await startApp();
-      toast('Password aggiornata.');
+      toast(authLink.invite ? 'Password salvata: da ora accedi con la tua email e questa password.' : 'Password aggiornata.');
     } catch (err) {
       renderNewPassword(isNetworkError(err) ? 'Connessione assente: riprova.' : err?.code === 'weak_password' ? 'Password troppo semplice: scegline una più lunga o più varia.' : 'Non sono riuscito a salvare la password. Riprova, oppure richiedi un nuovo link.');
     }
@@ -169,7 +169,7 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) navigator.serviceWorke
 (async () => {
   let session = null;
   try { session = await store.session(); } catch { /* mostra il login */ }
-  // Arrivati dal link della mail di recupero: prima la nuova password, poi l'app.
+  // Arrivati dal link della mail di recupero o di invito: prima la password, poi l'app.
   if (authLink.recovery && session && !session.offline) renderNewPassword();
   else if (session) await startApp();
   else renderLogin(authLink.error ? 'Il link non è più valido: richiedine uno nuovo con "Password dimenticata?".' : '');
